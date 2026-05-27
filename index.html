@@ -1,0 +1,582 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Studio 3D - Dual Stream</title>
+    <script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/4.0.0/model-viewer.min.js"></script>
+    <style>
+        :root {
+            --glass-bg: rgba(18,18,18,0.6);
+            --glass-border: rgba(255,255,255,0.08);
+            --accent: #ffffff;
+            --accent-dim: rgba(255,255,255,0.5);
+        }
+        * { box-sizing:border-box; margin:0; padding:0; }
+        body,html { width:100%; height:100%;
+            font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,sans-serif;
+            background:#0a0a0a; color:var(--accent); overflow:hidden;
+            -webkit-font-smoothing:antialiased; }
+
+        #viewer-container { width:100%; height:100%; position:relative;
+            display:flex; justify-content:center; align-items:center; }
+
+        model-viewer { width:100%; height:100%; opacity:0; transition:opacity 0.6s ease; }
+
+        /* Top Bar */
+        .top-nav { position:absolute; top:20px; left:20px; right:20px;
+            display:flex; justify-content:space-between; align-items:center;
+            z-index:10; pointer-events:none; }
+        .nav-pill { background:var(--glass-bg);
+            backdrop-filter:blur(20px); -webkit-backdrop-filter:blur(20px);
+            border:1px solid var(--glass-border);
+            padding:8px 16px; border-radius:20px;
+            pointer-events:auto; display:flex; gap:12px; align-items:center;
+            font-size:12px; letter-spacing:-0.2px; }
+        .status-dot { width:6px; height:6px; background:#ff9500; border-radius:50%; transition:background 0.3s; }
+        .status-dot.ready { background:#30d158; }
+        .status-dot.error { background:#ff3b30; }
+
+        /* Bottom Toolbar */
+        .bottom-toolbar { position:absolute; bottom:24px;
+            left:50%; transform:translateX(-50%);
+            background:var(--glass-bg);
+            backdrop-filter:blur(25px); -webkit-backdrop-filter:blur(25px);
+            border:1px solid var(--glass-border);
+            padding:6px; border-radius:30px;
+            display:flex; gap:4px; align-items:center;
+            z-index:10; max-width:95%; box-shadow:0 10px 30px rgba(0,0,0,0.5); }
+        .control-tab { display:flex; align-items:center;
+            padding:8px 14px; border-radius:20px;
+            font-size:12px; font-weight:500; color:var(--accent-dim);
+            cursor:pointer; user-select:none; transition:all 0.2s ease;
+            gap:6px; white-space:nowrap; }
+        .control-tab:hover { color:var(--accent); }
+        .control-tab.active { background:rgba(255,255,255,0.1); color:var(--accent); }
+        select.control-select { background:transparent; border:none; color:var(--accent);
+            font-size:12px; font-weight:500; outline:none; cursor:pointer; }
+        select.control-select option { background:#1a1a1a; color:#fff; }
+        .divider { width:1px; height:16px; background:rgba(255,255,255,0.15); margin:0 4px; }
+
+        /* AR Button */
+        #ar-trigger { background:var(--accent); color:#000;
+            font-weight:600; padding:10px 20px; border-radius:24px;
+            border:none; cursor:pointer; box-shadow:0 4px 15px rgba(0,0,0,0.3); }
+        #ar-trigger:hover { background:rgba(255,255,255,0.9); }
+        model-viewer > #ar-trigger { position:absolute; bottom:85px; left:50%;
+            transform:translateX(-50%); z-index:100; }
+
+        /* Loader */
+        #loader-overlay { position:absolute; inset:0;
+            display:flex; flex-direction:column;
+            justify-content:center; align-items:center; gap:16px;
+            z-index:20; pointer-events:none; transition:opacity 0.5s ease; }
+        #loading-text { font-size:13px; font-weight:400; color:var(--accent-dim); letter-spacing:0.2px; }
+
+        /* Dual progress bars */
+        .bar-group { display:flex; flex-direction:column; gap:8px; width:200px; }
+        .bar-row { display:flex; flex-direction:column; gap:4px; }
+        .bar-label { font-size:10px; color:rgba(255,255,255,0.35); letter-spacing:0.4px; }
+        .bar-track { width:100%; height:2px; background:rgba(255,255,255,0.1); border-radius:2px; overflow:hidden; }
+        .bar-fill { height:100%; width:0%; background:var(--accent); border-radius:2px; transition:width 0.25s ease; }
+        #bar-fill-b { background: rgba(255,255,255,0.5); }
+
+        #speed-label { font-size:11px; color:rgba(255,255,255,0.3); letter-spacing:0.3px; }
+    </style>
+</head>
+<body>
+<div id="viewer-container">
+
+    <div id="loader-overlay">
+        <div id="loading-text">Initialising…</div>
+        <div class="bar-group">
+            <div class="bar-row">
+                <div class="bar-label" id="label-a">BF700.glb</div>
+                <div class="bar-track"><div class="bar-fill" id="bar-fill-a"></div></div>
+            </div>
+            <div class="bar-row">
+                <div class="bar-label" id="label-b">HopperSimulated.glb</div>
+                <div class="bar-track"><div class="bar-fill" id="bar-fill-b"></div></div>
+            </div>
+        </div>
+        <div id="speed-label"></div>
+    </div>
+
+    <model-viewer id="viewer"
+        camera-controls touch-action="pan-y"
+        shadow-intensity="1" exposure="0.9" environment-image="neutral"
+        ar ar-modes="webxr scene-viewer quick-look"
+        ar-scale="auto" ar-placement="floor">
+        <button slot="ar-button" id="ar-trigger">▲ View in Space</button>
+    </model-viewer>
+
+    <div class="top-nav">
+        <div class="nav-pill">
+            <div id="status-light" class="status-dot"></div>
+            <span id="status-label">Connecting…</span>
+        </div>
+    </div>
+
+    <div class="bottom-toolbar">
+        <div id="tab-turntable" class="control-tab"><span>⟳</span> Turntable</div>
+        <div id="tab-shadow"    class="control-tab active"><span>☖</span> Shadows</div>
+        <div id="dock-animations" style="display:none; align-items:center; gap:4px;">
+            <div class="divider"></div>
+            <div id="tab-play" class="control-tab active"><span>▻</span> Play</div>
+            <div class="control-tab">
+                <select id="clip-picker" class="control-select"></select>
+            </div>
+        </div>
+        <div class="divider"></div>
+        <div id="tab-ar-placement" class="control-tab"><span>⚲</span> Floor</div>
+        <div id="tab-ar-scale"    class="control-tab"><span>⤢</span> Scalable</div>
+    </div>
+</div>
+
+<script>
+// ── Config ───────────────────────────────────────────────────────────────────
+const GLB_URLS = [
+    { url: 'https://cdn.jsdelivr.net/gh/GokulakannanSeenivasan111/Web-URL-Native@main/BF700.glb',            name: 'BF700.glb' },
+    { url: 'https://cdn.jsdelivr.net/gh/GokulakannanSeenivasan111/Web-URL-Native@main/HopperSimulated.glb', name: 'HopperSimulated.glb' }
+];
+
+// ── DOM ──────────────────────────────────────────────────────────────────────
+const viewer         = document.getElementById('viewer');
+const arTrigger      = document.getElementById('ar-trigger');
+const loaderOverlay  = document.getElementById('loader-overlay');
+const loadingText    = document.getElementById('loading-text');
+const speedLabel     = document.getElementById('speed-label');
+const statusLight    = document.getElementById('status-light');
+const statusLabel    = document.getElementById('status-label');
+const tabTurntable   = document.getElementById('tab-turntable');
+const tabShadow      = document.getElementById('tab-shadow');
+const dockAnims      = document.getElementById('dock-animations');
+const tabPlay        = document.getElementById('tab-play');
+const clipPicker     = document.getElementById('clip-picker');
+const tabArPlacement = document.getElementById('tab-ar-placement');
+const tabArScale     = document.getElementById('tab-ar-scale');
+const barFills       = [document.getElementById('bar-fill-a'), document.getElementById('bar-fill-b')];
+const barLabels      = [document.getElementById('label-a'),    document.getElementById('label-b')];
+
+let targetScaleString = '1 1 1';
+let requiresRescaling = false;
+
+// ── Helpers ──────────────────────────────────────────────────────────────────
+const fmtBytes = b => b < 1024 ? b+'B' : b < 1048576 ? (b/1024).toFixed(1)+'KB' : (b/1048576).toFixed(2)+'MB';
+const fmtSpeed = b => b < 1024 ? b.toFixed(0)+'B/s' : b < 1048576 ? (b/1024).toFixed(1)+'KB/s' : (b/1048576).toFixed(2)+'MB/s';
+
+function hideLoader() {
+    loaderOverlay.style.opacity = '0';
+    setTimeout(() => { loaderOverlay.style.display = 'none'; }, 500);
+}
+
+// ── Fetch one GLB with progress ───────────────────────────────────────────────
+async function fetchGLB(url, barIdx) {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status} on ${url}`);
+
+    const contentLength = parseInt(res.headers.get('content-length') || '0', 10);
+    const hasLen = contentLength > 0;
+    const reader = res.body.getReader();
+    const chunks = [];
+    let received = 0, lastTime = performance.now(), lastBytes = 0;
+
+    while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        received += value.byteLength;
+
+        const now = performance.now();
+        const elapsed = (now - lastTime) / 1000;
+        if (elapsed >= 0.25) {
+            const bps = (received - lastBytes) / elapsed;
+            lastTime = now; lastBytes = received;
+            const pct = hasLen ? (received / contentLength * 100) : Math.min(95, received / 1048576 * 10);
+            barFills[barIdx].style.width = Math.min(100, pct) + '%';
+            barLabels[barIdx].textContent = GLB_URLS[barIdx].name + ' — ' + fmtBytes(received) + (hasLen ? ' / '+fmtBytes(contentLength) : '');
+            speedLabel.textContent = fmtSpeed(bps) + '/s';
+        }
+    }
+
+    barFills[barIdx].style.width = '100%';
+    barLabels[barIdx].textContent = GLB_URLS[barIdx].name + ' ✓';
+
+    const total = new Uint8Array(received);
+    let offset = 0;
+    for (const c of chunks) { total.set(c, offset); offset += c.byteLength; }
+    return total.buffer;
+}
+
+// ── GLB Binary Merger ─────────────────────────────────────────────────────────
+// GLB layout: 12-byte header | JSON chunk | BIN chunk (optional)
+// Header:  magic(4) version(4) length(4)
+// Chunk:   chunkLength(4) chunkType(4) chunkData(N) [padded to 4-byte boundary]
+// JSON chunkType = 0x4E4F534A ("JSON"), BIN chunkType = 0x004E4942 ("BIN\0")
+
+function parseGLB(buffer) {
+    const view = new DataView(buffer);
+    // Validate magic: 0x46546C67 = "glTF"
+    if (view.getUint32(0, true) !== 0x46546C67) throw new Error('Not a valid GLB');
+    // version must be 2
+    if (view.getUint32(4, true) !== 2) throw new Error('Only GLB version 2 supported');
+
+    let offset = 12;
+    let jsonChunk = null, binChunk = null;
+
+    while (offset < buffer.byteLength) {
+        const chunkLen  = view.getUint32(offset,     true);
+        const chunkType = view.getUint32(offset + 4, true);
+        const chunkData = buffer.slice(offset + 8, offset + 8 + chunkLen);
+        offset += 8 + chunkLen;
+
+        if (chunkType === 0x4E4F534A) jsonChunk = chunkData;       // JSON
+        else if (chunkType === 0x004E4942) binChunk = chunkData;   // BIN
+    }
+
+    if (!jsonChunk) throw new Error('No JSON chunk found');
+    const json = JSON.parse(new TextDecoder().decode(jsonChunk));
+    return { json, bin: binChunk };
+}
+
+function pad4(n) { return Math.ceil(n / 4) * 4; }
+
+function mergeGLBs(bufferA, bufferB) {
+    const a = parseGLB(bufferA);
+    const b = parseGLB(bufferB);
+
+    // We'll build a merged glTF JSON + combined BIN buffer
+    // Strategy:
+    //   1. Merge bufferViews (offset B's by A's bin size)
+    //   2. Merge accessors (offset B's bufferView indices by A's count)
+    //   3. Merge meshes   (offset B's accessor indices by A's count)
+    //   4. Merge materials, textures, images, samplers
+    //   5. Merge nodes    (offset B's mesh indices)
+    //   6. Merge scenes   (offset B's node indices)
+    //   7. Combine into single scene with both root nodes
+
+    const ja = a.json, jb = b.json;
+
+    // Safe array getters
+    const ga = k => ja[k] || [];
+    const gb = k => jb[k] || [];
+
+    // Bin sizes (padded)
+    const binASize = a.bin ? a.bin.byteLength : 0;
+    const binBSize = b.bin ? b.bin.byteLength : 0;
+    const totalBin = pad4(binASize) + pad4(binBSize);
+
+    // ── bufferViews ──
+    const bvA = ga('bufferViews').map(bv => ({ ...bv, buffer: 0 }));
+    const bvB = gb('bufferViews').map(bv => ({
+        ...bv,
+        buffer: 0,
+        byteOffset: (bv.byteOffset || 0) + pad4(binASize)
+    }));
+    const bufferViews = [...bvA, ...bvB];
+
+    // ── accessors ──
+    const accA = ga('accessors');
+    const accB = gb('accessors').map(acc => ({
+        ...acc,
+        ...(acc.bufferView !== undefined ? { bufferView: acc.bufferView + bvA.length } : {})
+    }));
+    const accessors = [...accA, ...accB];
+
+    // ── materials ──
+    const matA = ga('materials');
+    const matB = gb('materials');
+
+    // ── textures ──
+    const texA = ga('textures');
+    const texB = gb('textures').map(t => ({
+        ...t,
+        ...(t.source    !== undefined ? { source:    t.source    + ga('images').length   } : {}),
+        ...(t.sampler   !== undefined ? { sampler:   t.sampler   + ga('samplers').length } : {})
+    }));
+    const textures = [...texA, ...texB];
+
+    // ── images ──
+    const imgA = ga('images');
+    const imgB = gb('images').map(img => {
+        const ni = { ...img };
+        if (ni.bufferView !== undefined) ni.bufferView = ni.bufferView + bvA.length;
+        return ni;
+    });
+    const images = [...imgA, ...imgB];
+
+    // ── samplers ──
+    const samplers = [...ga('samplers'), ...gb('samplers')];
+
+    // ── Helper: remap material refs inside mesh primitives ──
+    function remapMesh(mesh, accOffset, matOffset, texOffset) {
+        return {
+            ...mesh,
+            primitives: (mesh.primitives || []).map(prim => {
+                const np = { ...prim };
+                // remap attributes
+                if (np.attributes) {
+                    np.attributes = Object.fromEntries(
+                        Object.entries(np.attributes).map(([k,v]) => [k, v + accOffset])
+                    );
+                }
+                if (np.indices  !== undefined) np.indices  = np.indices  + accOffset;
+                if (np.material !== undefined) np.material = np.material + matOffset;
+                return np;
+            })
+        };
+    }
+
+    // ── meshes ──
+    const meshA = ga('meshes');
+    const meshB = gb('meshes').map(m => remapMesh(m, accA.length, matA.length, texA.length));
+    const meshes = [...meshA, ...meshB];
+
+    // ── nodes ──
+    function remapNode(node, meshOffset, nodeOffset) {
+        const n = { ...node };
+        if (n.mesh     !== undefined) n.mesh     = n.mesh     + meshOffset;
+        if (n.children)               n.children = n.children.map(c => c + nodeOffset);
+        return n;
+    }
+    const nodesA = ga('nodes');
+    const nodesB = gb('nodes').map(n => remapNode(n, meshA.length, nodesA.length));
+    const nodes  = [...nodesA, ...nodesB];
+
+    // ── scenes ──
+    // Root node indices from each scene
+    const sceneANodes = (ja.scenes && ja.scenes[ja.scene || 0]) ? ja.scenes[ja.scene || 0].nodes || [] : [];
+    const sceneBNodes = (jb.scenes && jb.scenes[jb.scene || 0]) ? jb.scenes[jb.scene || 0].nodes || [] : [];
+
+    // Offset B's root node indices
+    const sceneBNodesOffset = sceneBNodes.map(n => n + nodesA.length);
+
+    // Single merged scene
+    const scenes = [{ name: 'MergedScene', nodes: [...sceneANodes, ...sceneBNodesOffset] }];
+
+    // ── animations ──
+    function remapAnim(anim, accOffset, nodeOffset) {
+        return {
+            ...anim,
+            samplers: (anim.samplers || []).map(s => ({
+                ...s,
+                input:  s.input  + accOffset,
+                output: s.output + accOffset
+            })),
+            channels: (anim.channels || []).map(ch => ({
+                ...ch,
+                target: ch.target ? { ...ch.target,
+                    ...(ch.target.node !== undefined ? { node: ch.target.node + nodeOffset } : {})
+                } : ch.target
+            }))
+        };
+    }
+    const animA = ga('animations');
+    const animB = gb('animations').map(a => remapAnim(a, accA.length, nodesA.length));
+    const animations = [...animA, ...animB];
+
+    // ── merged buffer ──
+    const mergedBin = new Uint8Array(totalBin);
+    if (a.bin) mergedBin.set(new Uint8Array(a.bin), 0);
+    if (b.bin) mergedBin.set(new Uint8Array(b.bin), pad4(binASize));
+
+    // ── assemble merged JSON ──
+    const mergedJSON = { asset: { version: '2.0', generator: 'Studio3D-Merger' } };
+    if (bufferViews.length) mergedJSON.bufferViews = bufferViews;
+    if (accessors.length)   mergedJSON.accessors   = accessors;
+    if (meshes.length)      mergedJSON.meshes       = meshes;
+    if (nodes.length)       mergedJSON.nodes        = nodes;
+    if (scenes.length)      mergedJSON.scenes       = scenes;
+    if (matA.length || matB.length) mergedJSON.materials = [...matA, ...matB];
+    if (textures.length)    mergedJSON.textures     = textures;
+    if (images.length)      mergedJSON.images       = images;
+    if (samplers.length)    mergedJSON.samplers     = samplers;
+    if (animations.length)  mergedJSON.animations   = animations;
+    mergedJSON.scene = 0;
+
+    if (totalBin > 0) {
+        mergedJSON.buffers = [{ byteLength: totalBin }];
+    }
+
+    // ── encode to GLB binary ──
+    const jsonStr    = JSON.stringify(mergedJSON);
+    const jsonBytes  = new TextEncoder().encode(jsonStr);
+    const jsonPadded = pad4(jsonBytes.length);
+    const jsonPadding = jsonPadded - jsonBytes.length;
+
+    // Total file size
+    const binChunkSize = totalBin > 0 ? 8 + pad4(totalBin) : 0;
+    const totalSize    = 12 + 8 + jsonPadded + binChunkSize;
+
+    const out    = new ArrayBuffer(totalSize);
+    const outView = new DataView(out);
+    const outU8   = new Uint8Array(out);
+    let off = 0;
+
+    // Header
+    outView.setUint32(off, 0x46546C67, true); off += 4; // magic "glTF"
+    outView.setUint32(off, 2,          true); off += 4; // version
+    outView.setUint32(off, totalSize,  true); off += 4; // total length
+
+    // JSON chunk
+    outView.setUint32(off, jsonPadded,   true); off += 4;
+    outView.setUint32(off, 0x4E4F534A,  true); off += 4; // "JSON"
+    outU8.set(jsonBytes, off); off += jsonBytes.length;
+    for (let i = 0; i < jsonPadding; i++) { outU8[off++] = 0x20; } // pad with spaces
+
+    // BIN chunk
+    if (totalBin > 0) {
+        const paddedBin = pad4(totalBin);
+        outView.setUint32(off, paddedBin,   true); off += 4;
+        outView.setUint32(off, 0x004E4942,  true); off += 4; // "BIN\0"
+        outU8.set(mergedBin, off);
+    }
+
+    return out;
+}
+
+// ── model-viewer load handler ─────────────────────────────────────────────────
+viewer.addEventListener('load', () => {
+    hideLoader();
+    viewer.style.opacity = '1';
+    statusLight.classList.add('ready');
+    statusLabel.textContent = 'Engine Online';
+
+    requestAnimationFrame(() => {
+        const dim = viewer.getDimensions();
+        const max = Math.max(dim.x, dim.y, dim.z);
+        const target = 0.75;
+        if (max > 0 && max > target) {
+            const s = target / max;
+            targetScaleString = `${s} ${s} ${s}`;
+            requiresRescaling = true;
+        }
+    });
+
+    const tracks = viewer.availableAnimations;
+    if (tracks && tracks.length > 0) {
+        tracks.forEach(name => {
+            const opt = document.createElement('option');
+            opt.value = opt.textContent = name;
+            clipPicker.appendChild(opt);
+        });
+        viewer.animationName = tracks[0];
+        viewer.play();
+        dockAnims.style.display = 'flex';
+    }
+});
+
+viewer.addEventListener('error', err => {
+    statusLight.classList.add('error');
+    statusLabel.textContent = 'Load Error';
+    loadingText.textContent = 'Failed to parse merged model.';
+    speedLabel.textContent  = '';
+    console.error('model-viewer error:', err);
+});
+
+// ── Boot ──────────────────────────────────────────────────────────────────────
+async function initRemoteStream() {
+    try {
+        loadingText.textContent = 'Fetching models in parallel…';
+        statusLabel.textContent = 'Fetching…';
+
+        // Fetch both GLBs in parallel
+        const [bufA, bufB] = await Promise.all([
+            fetchGLB(GLB_URLS[0].url, 0),
+            fetchGLB(GLB_URLS[1].url, 1)
+        ]);
+
+        loadingText.textContent = 'Merging scenes…';
+        statusLabel.textContent = 'Merging…';
+        speedLabel.textContent  = '';
+
+        // Merge on next tick so the UI updates first
+        await new Promise(r => setTimeout(r, 50));
+
+        const merged    = mergeGLBs(bufA, bufB);
+        const blob      = new Blob([merged], { type: 'model/gltf-binary' });
+        const blobURL   = URL.createObjectURL(blob);
+
+        loadingText.textContent = 'Parsing model…';
+        statusLabel.textContent = 'Processing…';
+
+        viewer.src = blobURL;
+
+    } catch (err) {
+        statusLight.classList.add('error');
+        statusLabel.textContent = 'Error';
+        loadingText.textContent = err.message || 'Failed.';
+        speedLabel.textContent  = '';
+        console.error('Init failed:', err);
+    }
+}
+
+// ── AR ────────────────────────────────────────────────────────────────────────
+arTrigger.addEventListener('click', () => {
+    if (requiresRescaling) viewer.setAttribute('scale', targetScaleString);
+});
+viewer.addEventListener('ar-status', e => {
+    if (e.detail.status === 'not-presenting') {
+        viewer.removeAttribute('scale');
+        if (typeof viewer.updateFraming === 'function') viewer.updateFraming();
+        else viewer.cameraOrbit = 'auto auto auto';
+    }
+});
+
+// ── Controls ──────────────────────────────────────────────────────────────────
+tabTurntable.addEventListener('click', () => {
+    if (tabTurntable.classList.toggle('active')) {
+        viewer.setAttribute('auto-rotate', '');
+        viewer.setAttribute('rotation-per-second', '24deg');
+    } else { viewer.removeAttribute('auto-rotate'); }
+});
+
+tabShadow.addEventListener('click', () => {
+    viewer.setAttribute('shadow-intensity', tabShadow.classList.toggle('active') ? '1' : '0');
+});
+
+tabPlay.addEventListener('click', () => {
+    if (viewer.paused) {
+        viewer.play();
+        tabPlay.classList.add('active');
+        tabPlay.innerHTML = '<span>▻</span> Play';
+    } else {
+        viewer.pause();
+        tabPlay.classList.remove('active');
+        tabPlay.innerHTML = '<span>⏸</span> Paused';
+    }
+});
+
+clipPicker.addEventListener('change', e => {
+    viewer.animationName = e.target.value;
+    if (!viewer.paused) viewer.play();
+});
+
+tabArPlacement.addEventListener('click', () => {
+    if (viewer.getAttribute('ar-placement') === 'floor') {
+        viewer.setAttribute('ar-placement', 'wall');
+        tabArPlacement.innerHTML = '<span>↕</span> Wall Mount';
+        tabArPlacement.classList.add('active');
+    } else {
+        viewer.setAttribute('ar-placement', 'floor');
+        tabArPlacement.innerHTML = '<span>⚲</span> Floor';
+        tabArPlacement.classList.remove('active');
+    }
+});
+
+tabArScale.addEventListener('click', () => {
+    if (viewer.getAttribute('ar-scale') === 'auto') {
+        viewer.setAttribute('ar-scale', 'fixed');
+        tabArScale.innerHTML = '<span>🔒</span> Fixed 1:1';
+        tabArScale.classList.add('active');
+    } else {
+        viewer.setAttribute('ar-scale', 'auto');
+        tabArScale.innerHTML = '<span>⤢</span> Scalable';
+        tabArScale.classList.remove('active');
+    }
+});
+
+initRemoteStream();
+</script>
+</body>
+</html>
